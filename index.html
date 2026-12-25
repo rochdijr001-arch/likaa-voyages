@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Likaa Voyages, location de voitures</title>
+<meta name="claude:search" content="Site de location de voitures d'une agence de voyages en Tunisie. Le client choisit ses dates et sa voiture, voit le prix total calculé, puis envoie sa réservation par WhatsApp. Un espace admin permet d'ajouter les voitures avec nom, image et prix par jour, et de suivre les réservations. Couleurs indigo, orange et bleu du logo.">
+<meta name="description" content="Louez une voiture en Tunisie : choisissez vos dates, voyez le prix total et réservez par WhatsApp.">
+<link rel="icon" href="assets/embleme.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Kufam:wght@600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div id="site">
+  <header class="top">
+    <a class="brand" href="#accueil" aria-label="Likaa Voyages, accueil"><img src="assets/embleme.png" alt=""><img class="nom" src="assets/nom.png" alt="اللقاء Voyages"></a>
+    <nav>
+      <a href="#voitures">Voitures</a>
+      <a href="#etapes">Comment réserver</a>
+      <a href="#services">Transferts et excursions</a>
+      <a href="#contact">Contact</a>
+    </nav>
+  </header>
+
+  <section class="hero" id="accueil">
+    <div class="photo" role="img" aria-label="Van noir devant une médina tunisienne"></div>
+    <div class="wrap">
+      <h1>Louez votre voiture en Tunisie</h1>
+      <p>Choisissez vos dates : le prix total s'affiche tout de suite. La réservation se confirme avec l'agence sur WhatsApp.</p>
+    </div>
+  </section>
+
+  <div class="wrap">
+    <form class="dates" id="dates">
+      <label>Date de départ<input type="date" id="start" required></label>
+      <label>Date de retour<input type="date" id="end" required></label>
+      <p class="duree" aria-live="polite"><strong id="nbj">3 jours</strong><span>de location</span></p>
+      <button class="btn">Voir les voitures</button>
+      <p class="err" id="dates-err" role="alert"></p>
+    </form>
+  </div>
+
+  <section class="wrap" id="voitures">
+    <div class="titre"><h2>Nos voitures</h2><p id="periode"></p></div>
+    <div class="grid" id="cars"><p>Chargement des voitures…</p></div>
+    <p class="note" id="sample" hidden>Voitures, images et prix d'exemple : remplacez-les depuis l'espace admin.</p>
+  </section>
+
+  <section class="etapes" id="etapes">
+    <div class="wrap">
+      <h2>Réserver en trois étapes</h2>
+      <ol>
+        <li><b>Choisissez</b>Vos dates, puis la voiture qui vous convient.</li>
+        <li><b>Vérifiez le prix</b>Prix par jour × nombre de jours, calculé pour vous.</li>
+        <li><b>Envoyez sur WhatsApp</b>Le message est déjà rédigé. L'agence vous répond en privé pour confirmer.</li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="wrap services" id="services">
+    <h2>Vous préférez être conduit ?</h2>
+    <div>
+      <article><h3>Transferts privés</h3><p>De l'aéroport à l'hôtel ou d'une ville à l'autre, avec chauffeur.</p><a data-wa="Bonjour, je souhaite un devis pour un transfert privé." target="_blank" rel="noopener">Demander un devis de transfert</a></article>
+      <article><h3>Excursions</h3><p>Un itinéraire préparé autour de ce que vous voulez voir en Tunisie.</p><a data-wa="Bonjour, je souhaite un devis pour une excursion." target="_blank" rel="noopener">Demander un devis d'excursion</a></article>
+    </div>
+  </section>
+
+  <footer id="contact">
+    <div class="wrap">
+      <img src="assets/logo.png" alt="اللقاء Voyages, agence de voyages catégorie A">
+      <div><h2>Contact</h2>
+        <p>WhatsApp : <a id="f-wa" data-wa="Bonjour," target="_blank" rel="noopener"></a><br>E-mail : <a id="f-mail"></a><br>Tunisie</p>
+      </div>
+      <p class="bas"><span>© <span id="an"></span> Likaa Voyages</span> <a href="#admin">Espace admin</a></p>
+    </div>
+  </footer>
+</div>
+
+<dialog id="resa" aria-labelledby="r-nom">
+  <form id="r-form" novalidate>
+    <button type="button" class="x" id="r-x" aria-label="Fermer">×</button>
+    <img id="r-img" alt="">
+    <div class="corps">
+      <h2 id="r-nom"></h2>
+      <div class="deux">
+        <label>Départ<input type="date" id="r-start"></label>
+        <label>Retour<input type="date" id="r-end"></label>
+      </div>
+      <p class="total" aria-live="polite"><span id="r-calc"></span><strong id="r-total"></strong></p>
+      <label>Nom et prénom<input id="r-client" autocomplete="name" maxlength="80"></label>
+      <label>Votre numéro WhatsApp<input id="r-tel" type="tel" autocomplete="tel" maxlength="24" placeholder="98 123 456 ou +33…"></label>
+      <label>Lieu de prise en charge (facultatif)<input id="r-lieu" maxlength="120" placeholder="Ex. aéroport Tunis-Carthage"></label>
+      <p class="err" id="r-err" role="alert"></p>
+      <a class="btn" id="r-send" target="_blank" rel="noopener" href="#voitures">Envoyer sur WhatsApp</a>
+      <p class="note">La réservation est valable après confirmation de l'agence.</p>
+    </div>
+  </form>
+</dialog>
+
+<div id="admin" hidden>
+  <header class="top">
+    <a class="brand" href="#accueil"><img src="assets/embleme.png" alt=""><b>Espace admin</b></a>
+    <nav><a href="#accueil">Voir le site</a><button id="logout" class="lien" hidden>Se déconnecter</button></nav>
+  </header>
+  <p class="demo" id="demo" hidden>Mode démo : les données restent dans ce navigateur. Branchez Supabase (voir LISEZMOI) pour la mise en ligne.</p>
+
+  <form id="login" class="carte" hidden>
+    <h1>Connexion</h1>
+    <label>E-mail<input id="l-mail" type="email" autocomplete="username" required></label>
+    <label>Mot de passe<input id="l-pass" type="password" autocomplete="current-password" required></label>
+    <p class="err" id="l-err" role="alert"></p>
+    <button class="btn">Se connecter</button>
+  </form>
+
+  <main class="wrap" id="panel" hidden>
+    <div class="tabs" role="tablist">
+      <button role="tab" data-tab="t-cars" aria-selected="true">Voitures</button>
+      <button role="tab" data-tab="t-resa" aria-selected="false">Réservations <span id="n-att"></span></button>
+      <button role="tab" data-tab="t-set" aria-selected="false">Réglages</button>
+    </div>
+
+    <section id="t-cars" class="gestion">
+      <form id="c-form" class="carte" novalidate>
+        <h2 id="c-titre">Ajouter une voiture</h2>
+        <label class="drop" id="c-drop"><img id="c-prev" alt="" hidden><span id="c-hint">Choisir une image, ou la déposer ici</span><input type="file" id="c-file" accept="image/*"></label>
+        <label>Nom de la voiture<input id="c-name" maxlength="60"></label>
+        <label>Prix par jour (DT)<input id="c-price" type="number" min="1" step="any" inputmode="decimal"></label>
+        <label>Détails (facultatif)<input id="c-info" maxlength="80" placeholder="Ex. 5 places, boîte manuelle"></label>
+        <label class="check"><input type="checkbox" id="c-active" checked>Visible sur le site</label>
+        <p class="err" id="c-err" role="alert"></p>
+        <button class="btn" id="c-save">Ajouter la voiture</button>
+        <button type="button" class="lien" id="c-cancel" hidden>Annuler</button>
+      </form>
+      <div id="c-list"></div>
+    </section>
+
+    <section id="t-resa" hidden><div class="titre"><h2>Réservations</h2><button class="lien" id="refresh">Actualiser</button></div><div id="r-list"></div></section>
+
+    <section id="t-set" hidden>
+      <form id="s-form" class="carte" novalidate>
+        <h2>Réglages</h2>
+        <label>Numéro WhatsApp qui reçoit les réservations<input id="s-phone" type="tel"></label>
+        <label>E-mail affiché sur le site<input id="s-mail" type="email"></label>
+        <p class="err" id="s-err" role="alert"></p>
+        <button class="btn">Enregistrer</button>
+      </form>
+    </section>
+  </main>
+</div>
+<p id="toast" role="status"></p>
+
+<script src="js/config.js"></script>
+<script src="js/store.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
