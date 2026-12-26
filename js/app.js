@@ -54,22 +54,53 @@
   const CHOISIR = '<option value="">Choisir</option>';
   const nombres = max => CHOISIR + Array.from({ length: max }, (_, i) => `<option>${i + 1}</option>`).join("");
 
-  // Lieux connus pour le service choisi ; le choix en cours est gardé s'il existe encore.
+  // Lieux toujours proposés, même sans tarif.
+  const AEROPORTS = ["Aéroport Tunis-Carthage", "Aéroport Enfidha-Hammamet", "Aéroport Monastir", "Aéroport Djerba-Zarzis",
+    "Aéroport Sfax-Thyna", "Aéroport Tozeur-Nefta", "Aéroport Tabarka"];
+  const VILLES = ["Tunis", "La Marsa", "Sidi Bou Saïd", "Gammarth", "Bizerte", "Tabarka", "Nabeul", "Hammamet", "Yasmine Hammamet",
+    "Sousse", "Port El Kantaoui", "Monastir", "Mahdia", "Kairouan", "El Jem", "Sfax", "Gabès", "Djerba", "Zarzis", "Tozeur", "Douz", "Tataouine"];
+  const LIEUX = [...AEROPORTS, ...VILLES];
+  // Comme dans la base, majuscules et minuscules ne comptent pas.
+  const cle = v => String(v).trim().toLowerCase();
+  const memeLieu = (a, b) => cle(a) === cle(b);
+  // Saisie admin : « gabes » devient « Gabès » si le lieu est dans la liste.
+  const sansAccent = v => cle(v).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ");
+  const nomExact = v => LIEUX.find(l => sansAccent(l) === sansAccent(v)) || v.trim();
+
+  const options = names => names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+  const groupe = (label, names) => names.length ? `<optgroup label="${esc(label)}">${options(names)}</optgroup>` : "";
+  // Sans doublon, ni lieu déjà dans la liste fixe, triés.
+  const autresLieux = names => [...new Map(names.filter(n => !LIEUX.some(l => memeLieu(l, n))).map(n => [cle(n), n])).values()]
+    .sort((a, b) => a.localeCompare(b, "fr"));
+  const tousLieux = (autres, sauf = "") => {
+    const garde = names => names.filter(n => !memeLieu(n, sauf));
+    return groupe("Aéroports", garde(AEROPORTS)) + groupe("Villes", garde(VILLES)) + options(garde(autresLieux(autres)));
+  };
+  // Le choix en cours est gardé s'il existe encore.
+  function fillSelect(el, html) {
+    const old = el.value;
+    el.innerHTML = CHOISIR + html + `<option value="${AUTRE}">${esc(AUTRE_TXT)}</option>`;
+    el.value = old;
+    if (el.selectedIndex < 0) el.value = "";
+  }
+  // Transfert : tous les lieux des deux côtés. Excursion et circuit : destinations des tarifs pour ce départ.
+  const surTarif = s => s === "excursion" || s === "circuit";
+  function fillDest() {
+    const s = $("d-besoin").value, origin = $("d-origine").value, rows = tariffs.filter(t => t.service === s);
+    fillSelect($("d-dest"), surTarif(s)
+      ? options([...new Map(rows.filter(t => memeLieu(t.origin, origin)).map(t => [cle(t.destination), t.destination])).values()].sort((a, b) => a.localeCompare(b, "fr")))
+      : tousLieux(rows.flatMap(t => [t.origin, t.destination]), origin));
+  }
   function fillPlaces() {
-    const s = $("d-besoin").value, rows = tariffs.filter(t => !s || t.service === s);
-    for (const [id, key] of [["d-origine", "origin"], ["d-dest", "destination"]]) {
-      const el = $(id), old = el.value;
-      const names = [...new Set(rows.map(t => t[key]))].sort((a, b) => a.localeCompare(b, "fr"));
-      el.innerHTML = CHOISIR + names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("") + `<option value="${AUTRE}">${AUTRE_TXT}</option>`;
-      el.value = old;
-      if (el.selectedIndex < 0) el.value = "";
-    }
+    const s = $("d-besoin").value, rows = tariffs.filter(t => t.service === s);
+    fillSelect($("d-origine"), tousLieux(rows.flatMap(t => surTarif(s) ? [t.origin] : [t.origin, t.destination])));
+    fillDest();
   }
 
   function renderDevis() {
     const service = $("d-besoin").value, origin = $("d-origine").value, dest = $("d-dest").value, date = $("d-date").value;
     const trajet = service && origin && dest;
-    const t = trajet ? tariffs.find(x => x.service === service && x.origin === origin && x.destination === dest) : null;
+    const t = trajet ? tariffs.find(x => x.service === service && memeLieu(x.origin, origin) && memeLieu(x.destination, dest)) : null;
     const avecJours = service === "circuit" || t?.unit === "jour";
     $("d-jours-l").hidden = !avecJours;
     const people = Number($("d-pers").value), days = avecJours ? Number($("d-jours").value) : 0;
@@ -99,6 +130,7 @@
   }
   $("dates").oninput = e => {
     if (e.target.id === "d-besoin") fillPlaces();
+    if (e.target.id === "d-origine") fillDest();
     $("dates-err").textContent = "";
     renderDevis();
   };
@@ -210,6 +242,12 @@
       <div class="acts"><button class="lien" data-edit="${esc(t.id)}">Modifier</button><button class="lien" data-del="${esc(t.id)}">Supprimer</button></div></article>`).join("")
       : "<p>Aucun tarif. Sans tarif, le site affiche « Sur devis ».</p>";
   }
+  // Suggestions : les mêmes lieux que sur le site.
+  const suggestions = document.createElement("datalist");
+  suggestions.id = "ta-lieux"; suggestions.innerHTML = options(LIEUX);
+  $("ta-form").append(suggestions);
+  for (const id of ["ta-origine", "ta-dest"]) $(id).setAttribute("list", suggestions.id);
+
   function tarifForm(t) {
     editingTarif = t; $("ta-form").reset(); $("ta-err").textContent = "";
     $("ta-titre").textContent = t ? "Modifier le tarif" : "Ajouter un tarif";
@@ -220,7 +258,7 @@
   $("ta-cancel").onclick = () => tarifForm(null);
   $("ta-form").onsubmit = errIn("ta-err", async () => {
     const was = editingTarif, price = Number($("ta-prix").value);
-    const row = { service: $("ta-service").value, origin: $("ta-origine").value.trim(), destination: $("ta-dest").value.trim(), price, unit: $("ta-unite").value };
+    const row = { service: $("ta-service").value, origin: nomExact($("ta-origine").value), destination: nomExact($("ta-dest").value), price, unit: $("ta-unite").value };
     if (!row.origin) throw new Error("Écrivez le lieu de départ.");
     if (!row.destination) throw new Error("Écrivez la destination.");
     if (!(price > 0)) throw new Error("Écrivez un prix supérieur à 0.");
