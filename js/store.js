@@ -7,18 +7,17 @@
     const KEY = "likaa-demo";
     let mem = {
       settings: DEFAULTS,
-      reservations: [],
       cars: [
-        ["citadine", "Citadine", 90, "5 places, boîte manuelle"],
-        ["berline", "Berline", 130, "5 places, boîte automatique"],
-        ["suv", "SUV", 180, "5 places, boîte automatique"],
-        ["minibus", "Minibus", 250, "8 places, boîte manuelle"]
-      ].map(([id, name, price, info]) => ({ id, name, price, info, image_url: `assets/${id}.svg`, active: true, sample: true }))
+        ["citadine", "Citadine", "5 places, boîte manuelle"],
+        ["berline", "Berline", "5 places, boîte automatique"],
+        ["suv", "SUV", "5 places, boîte automatique"],
+        ["minibus", "Minibus", "8 places, boîte manuelle"]
+      ].map(([id, name, info]) => ({ id, name, info, image_url: `assets/${id}.svg`, active: true, sample: true }))
     };
     try { mem = JSON.parse(localStorage.getItem(KEY)) || mem; } catch { /* stockage indisponible */ }
     const commit = next => {
       try { localStorage.setItem(KEY, JSON.stringify(next)); }
-      catch (e) { if (e.name === "QuotaExceededError") throw new Error("Le stockage de la démo est plein. Supprimez une voiture ou branchez Supabase."); }
+      catch (e) { if (e.name === "QuotaExceededError") throw new Error("Le stockage de la démo est plein. Supprimez un véhicule ou branchez Supabase."); }
       mem = next;
     };
     const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -29,7 +28,6 @@
       cars: async () => mem.cars,
       settings: async () => mem.settings,
       saveSettings: async s => commit({ ...mem, settings: s }),
-      busy: async () => mem.reservations.filter(r => r.status === "confirmed"),
       saveCar: async (car, blob) => {
         const c = { ...car, id: car.id || uid(), sample: false };
         if (blob) c.image_url = await toDataUrl(blob);
@@ -37,10 +35,14 @@
         commit({ ...mem, cars: known ? mem.cars.map(x => x.id === c.id ? c : x) : [c, ...mem.cars] });
       },
       deleteCar: async car => commit({ ...mem, cars: mem.cars.filter(x => x.id !== car.id) }),
-      reserve: async r => commit({ ...mem, reservations: [{ ...r, id: uid(), status: "pending" }, ...mem.reservations] }),
-      reservations: async () => mem.reservations,
-      setStatus: async (id, status) => commit({ ...mem, reservations: mem.reservations.map(r => r.id === id ? { ...r, status } : r) }),
-      deleteReservation: async id => commit({ ...mem, reservations: mem.reservations.filter(r => r.id !== id) })
+      tariffs: async () => mem.tariffs || [],
+      saveTariff: async t => {
+        const all = mem.tariffs || [], row = { ...t, id: t.id || uid() };
+        const key = x => [x.service, x.origin, x.destination].join("|").toLowerCase();
+        if (all.some(x => x.id !== row.id && key(x) === key(row))) throw Object.assign(new Error(), { code: "23505" });
+        commit({ ...mem, tariffs: [...all.filter(x => x.id !== row.id), row] });
+      },
+      deleteTariff: async id => commit({ ...mem, tariffs: (mem.tariffs || []).filter(x => x.id !== id) })
     };
   }
 
@@ -61,10 +63,9 @@
       cars: () => run(sb.from("cars").select("*").order("created_at", { ascending: false })),
       settings: async () => (await run(sb.from("settings").select("phone,email").eq("id", 1).maybeSingle())) || DEFAULTS,
       saveSettings: s => run(sb.from("settings").upsert({ id: 1, ...s })),
-      busy: () => run(sb.rpc("busy_ranges")),
       saveCar: async (car, blob) => {
-        const { id, name, price, info, active } = car;
-        const row = { name, price, info, active, image_url: car.image_url };
+        const { id, name, info, active } = car;
+        const row = { name, info, active, image_url: car.image_url };
         if (blob) {
           const file = crypto.randomUUID() + ".jpg";
           await run(sb.storage.from("car-images").upload(file, blob, { contentType: "image/jpeg" }));
@@ -75,11 +76,9 @@
         if (blob && id) await dropImage(car.image_url);
       },
       deleteCar: async car => { await run(sb.from("cars").delete().eq("id", car.id).select().single()); await dropImage(car.image_url); },
-      // Le prix est recalculé côté serveur à partir du prix de la voiture.
-      reserve: r => run(sb.rpc("create_reservation", { p_car: r.car_id, p_start: r.start_date, p_end: r.end_date, p_name: r.client_name, p_phone: r.client_phone, p_place: r.place })),
-      reservations: () => run(sb.from("reservations").select("*").order("created_at", { ascending: false })),
-      setStatus: (id, status) => run(sb.from("reservations").update({ status }).eq("id", id).select().single()),
-      deleteReservation: id => run(sb.from("reservations").delete().eq("id", id).select().single())
+      tariffs: () => run(sb.from("tariffs").select("id,service,origin,destination,price,unit").order("service").order("origin").order("destination")),
+      saveTariff: ({ id, ...row }) => run((id ? sb.from("tariffs").update(row).eq("id", id) : sb.from("tariffs").insert(row)).select().single()),
+      deleteTariff: id => run(sb.from("tariffs").delete().eq("id", id).select().single())
     };
   }
 

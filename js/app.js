@@ -6,14 +6,8 @@
 
   // ---- Dates (AAAA-MM-JJ, heure locale)
   const iso = d => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-");
-  const plus = (s, n) => { const [y, m, d] = s.split("-").map(Number); return iso(new Date(y, m - 1, d + n)); };
   const today = () => iso(new Date());
-  const nbDays = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
   const fr = s => s.split("-").reverse().join("/");
-  const dateError = (a, b) =>
-    !a || !b ? "Choisissez les deux dates." :
-    a < today() ? "La date de départ est déjà passée." :
-    b <= a ? "La date de retour doit être après la date de départ." : "";
 
   // ---- Téléphone : 8 chiffres = numéro tunisien, sinon indicatif obligatoire
   const intl = raw => {
@@ -23,31 +17,24 @@
   };
   const wa = (phone, text) => `https://wa.me/${intl(phone)}?text=${encodeURIComponent(text)}`;
 
-  let store, cars = [], busy = [], resas = [], settings = {}, current = null, editing = null, photo = null;
+  let store, cars = [], settings = {}, tariffs = [], editing = null, editingTarif = null, photo = null;
 
   let toastT;
   const toast = t => { $("toast").textContent = t; clearTimeout(toastT); toastT = setTimeout(() => $("toast").textContent = "", 6000); };
   const message = e =>
-    e?.code === "23P01" ? "Cette voiture est déjà confirmée sur ces dates." :
+    e?.code === "23502" ? "La base demande encore un prix. Exécutez vehicules.sql dans Supabase (voir LISEZMOI)." :
+    e?.code === "23505" ? "Un tarif existe déjà pour ce service et ce trajet." :
+    e?.code === "PGRST205" ? "La table des tarifs n'existe pas encore. Exécutez tarifs.sql dans Supabase (voir LISEZMOI)." :
     /invalid login/i.test(e?.message) ? "E-mail ou mot de passe incorrect." :
     e?.message || "Erreur. Vérifiez votre connexion et réessayez.";
-  const overlap = (r, a, b) => r.start_date < b && r.end_date > a;
-  const isBusy = (car, a, b) => busy.some(r => r.car_id === car.id && overlap(r, a, b));
 
   // ================= SITE =================
   function renderSite() {
-    const a = $("start").value, b = $("end").value, err = dateError(a, b), n = err ? 0 : nbDays(a, b);
-    $("dates-err").textContent = err;
-    $("nbj").textContent = n ? jours(n) : "–";
-    $("periode").textContent = n ? `Du ${fr(a)} au ${fr(b)}` : "";
     const list = cars.filter(c => c.active);
-    $("cars").innerHTML = list.length ? list.map(c => {
-      const pris = n && isBusy(c, a, b);
-      return `<article class="car"><img src="${esc(c.image_url)}" alt="${esc(c.name)}" loading="lazy"><div>
-        <h3>${esc(c.name)}</h3>${c.info ? `<p class="info">${esc(c.info)}</p>` : ""}
-        <p class="prix"><strong>${money(n ? c.price * n : c.price)}</strong><span>${n ? `${money(c.price)} × ${jours(n)}` : "par jour"}</span></p>
-        <button class="btn" data-car="${esc(c.id)}" ${pris ? "disabled" : ""}>${pris ? "Déjà réservée à ces dates" : "Réserver"}</button></div></article>`;
-    }).join("") : "<p>Aucune voiture disponible pour le moment. Contactez l'agence sur WhatsApp.</p>";
+    // Galerie vide : la section et son lien de menu disparaissent.
+    $("vehicules").hidden = $("n-veh").hidden = !list.length;
+    $("cars").innerHTML = list.map(c => `<article class="car"><img src="${esc(c.image_url)}" alt="${esc(c.name)}" loading="lazy"><div>
+        <h3>${esc(c.name)}</h3>${c.info ? `<p class="info">${esc(c.info)}</p>` : ""}</div></article>`).join("");
     $("sample").hidden = !list.some(c => c.sample);
   }
 
@@ -58,66 +45,68 @@
     $("f-mail").href = "mailto:" + settings.email;
   }
 
-  // Un changement de départ repousse le retour si besoin.
-  const syncDates = (s, e) => {
-    if (!s.value) return;
-    e.min = plus(s.value, 1);
-    if (e.value && e.value <= s.value) e.value = plus(s.value, 1);
-  };
-  $("start").oninput = () => { syncDates($("start"), $("end")); renderSite(); };
-  $("end").oninput = renderSite;
-  $("dates").onsubmit = e => { e.preventDefault(); if (!$("dates-err").textContent) $("voitures").scrollIntoView(); };
+  // ---- Demande de transfert, excursion ou circuit
+  const SERVICES = { transfert: "Transfert privé", excursion: "Excursion", circuit: "Circuit sur mesure" };
+  const UNITES = { fixe: "prix fixe", personne: "par personne", jour: "par jour" };
+  const AUTRE = "__autre", AUTRE_TXT = "Autre, à préciser";
+  const personnes = n => n + (n > 1 ? " personnes" : " personne");
+  const lieu = v => v === AUTRE ? AUTRE_TXT : v;
+  const CHOISIR = '<option value="">Choisir</option>';
+  const nombres = max => CHOISIR + Array.from({ length: max }, (_, i) => `<option>${i + 1}</option>`).join("");
 
-  $("cars").onclick = e => {
-    const id = e.target.closest("[data-car]")?.dataset.car;
-    current = cars.find(c => c.id === id);
-    if (!current) return;
-    $("r-img").src = current.image_url; $("r-img").alt = current.name;
-    $("r-nom").textContent = current.name;
-    $("r-start").value = $("start").value; $("r-end").value = $("end").value;
-    $("r-err").textContent = "";
-    syncDates($("r-start"), $("r-end"));
-    renderResa();
-    $("resa").showModal();
-  };
-
-  function renderResa() {
-    const a = $("r-start").value, b = $("r-end").value, ok = !dateError(a, b), n = ok ? nbDays(a, b) : 0;
-    $("r-calc").textContent = ok ? `${money(current.price)} × ${jours(n)}` : "Choisissez vos dates";
-    $("r-total").textContent = ok ? money(current.price * n) : "–";
-    const r = { car_id: current.id, car_name: current.name, start_date: a, end_date: b, days: n, price: current.price, total: current.price * n,
-      client_name: $("r-client").value.trim(), client_phone: $("r-tel").value.trim(), place: $("r-lieu").value.trim() };
-    if (ok) $("r-send").href = wa(settings.phone, [
-      "Bonjour, je souhaite réserver une voiture.", "",
-      `Voiture : *${r.car_name}*`, `Départ : ${fr(a)}`, `Retour : ${fr(b)}`,
-      `Prix : ${money(r.price)} × ${jours(n)} = *${money(r.total)}*`, "",
-      `Nom : ${r.client_name}`, `Téléphone : ${r.client_phone}`, r.place ? `Lieu de prise en charge : ${r.place}\n` : "",
-      "Merci de me confirmer la réservation."
-    ].join("\n").replace(/\n{3,}/g, "\n\n"));
-    return r;
+  // Lieux connus pour le service choisi ; le choix en cours est gardé s'il existe encore.
+  function fillPlaces() {
+    const s = $("d-besoin").value, rows = tariffs.filter(t => !s || t.service === s);
+    for (const [id, key] of [["d-origine", "origin"], ["d-dest", "destination"]]) {
+      const el = $(id), old = el.value;
+      const names = [...new Set(rows.map(t => t[key]))].sort((a, b) => a.localeCompare(b, "fr"));
+      el.innerHTML = CHOISIR + names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("") + `<option value="${AUTRE}">${AUTRE_TXT}</option>`;
+      el.value = old;
+      if (el.selectedIndex < 0) el.value = "";
+    }
   }
-  $("r-form").oninput = e => {
-    if (e.target.id === "r-start") syncDates($("r-start"), $("r-end"));
-    $("r-err").textContent = "";
-    renderResa();
-  };
-  $("r-form").onsubmit = e => { e.preventDefault(); $("r-send").click(); };
-  $("r-x").onclick = () => $("resa").close();
-  $("resa").onclick = e => { if (e.target === $("resa")) $("resa").close(); };
 
-  // Le lien s'ouvre normalement (pas de popup bloquée) et la demande est enregistrée en même temps.
-  $("r-send").onclick = e => {
-    const r = renderResa();
-    const err = dateError(r.start_date, r.end_date) ||
-      (isBusy(current, r.start_date, r.end_date) && "Cette voiture est déjà réservée à ces dates.") ||
-      (!r.client_name && "Écrivez votre nom.") ||
-      (!intl(r.client_phone) && "Numéro incorrect : 8 chiffres pour la Tunisie, sinon avec l'indicatif (+33…).");
-    if (err) { e.preventDefault(); $("r-err").textContent = err; return; }
-    store.reserve(r).catch(x => console.error("Réservation non enregistrée", x));
-    $("start").value = r.start_date; $("end").value = r.end_date;
-    syncDates($("start"), $("end")); renderSite();
-    $("resa").close();
-    toast("Appuyez sur Envoyer dans WhatsApp : l'agence vous répondra pour confirmer.");
+  function renderDevis() {
+    const service = $("d-besoin").value, origin = $("d-origine").value, dest = $("d-dest").value, date = $("d-date").value;
+    const trajet = service && origin && dest;
+    const t = trajet ? tariffs.find(x => x.service === service && x.origin === origin && x.destination === dest) : null;
+    const avecJours = service === "circuit" || t?.unit === "jour";
+    $("d-jours-l").hidden = !avecJours;
+    const people = Number($("d-pers").value), days = avecJours ? Number($("d-jours").value) : 0;
+    const qte = !t ? 0 : t.unit === "personne" ? people : t.unit === "jour" ? days : 1;
+    const total = trajet && !t ? "Sur devis" : qte ? money(t.price * qte) : "–";
+    const calc = !trajet ? "Choisissez votre trajet" : !t ? "Prix donné par l'agence" :
+      t.unit === "fixe" ? "Prix fixe" : !qte ? `${money(t.price)} ${UNITES[t.unit]}` :
+      `${money(t.price)} × ${t.unit === "jour" ? jours(days) : personnes(people)}`;
+    $("d-total").textContent = total; $("d-calc").textContent = calc;
+    const err =
+      !service ? "Choisissez votre besoin." :
+      !origin ? "Choisissez le lieu de départ." :
+      !dest ? "Choisissez la destination." :
+      !date ? "Choisissez la date souhaitée." :
+      date < today() ? "La date souhaitée est déjà passée." :
+      !people ? "Choisissez le nombre de personnes." :
+      avecJours && !days ? "Choisissez le nombre de jours." :
+      !intl(settings.phone) ? "Le numéro de l'agence n'est pas chargé. Vérifiez votre connexion, puis rechargez la page." : "";
+    $("d-send").href = err ? "#dates" : wa(settings.phone, [
+      "Bonjour, je souhaite faire une demande.", "",
+      `Besoin : *${SERVICES[service]}*`, `Lieu de départ : ${lieu(origin)}`, `Destination : ${lieu(dest)}`,
+      `Date souhaitée : ${fr(date)}`, `Personnes : ${people}`, ...(avecJours ? [`Nombre de jours : ${days}`] : []),
+      `Prix : ${t && t.unit !== "fixe" ? calc + " = " : ""}*${total}*`, "",
+      "Merci de me confirmer la disponibilité."
+    ].join("\n"));
+    return err;
+  }
+  $("dates").oninput = e => {
+    if (e.target.id === "d-besoin") fillPlaces();
+    $("dates-err").textContent = "";
+    renderDevis();
+  };
+  $("dates").onsubmit = e => { e.preventDefault(); $("d-send").click(); };
+  $("d-send").onclick = e => {
+    const err = renderDevis();
+    $("dates-err").textContent = err;
+    if (err) e.preventDefault();
   };
 
   // ================= ADMIN =================
@@ -140,7 +129,7 @@
     $("login").hidden = ok; $("panel").hidden = !ok; $("logout").hidden = !ok || store.demo;
     if (!ok) return false;
     $("s-phone").value = settings.phone; $("s-mail").value = settings.email;
-    await reloadCars(); await reloadResas();
+    await reloadCars(); await reloadTarifs();
     return true;
   }
   $("login").onsubmit = errIn("l-err", async () => {
@@ -152,17 +141,16 @@
 
   document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => {
     document.querySelectorAll("[data-tab]").forEach(x => { x.setAttribute("aria-selected", x === b); $(x.dataset.tab).hidden = x !== b; });
-    if (b.dataset.tab === "t-resa") reloadResas().catch(x => toast(message(x)));
   });
 
-  // -- Voitures
+  // -- Véhicules
   async function reloadCars() {
     cars = await store.cars();
     renderSite();
     $("c-list").innerHTML = cars.length ? cars.map(c => `<article class="ligne"><img src="${esc(c.image_url)}" alt="">
-      <div><h3>${esc(c.name)}</h3><p>${money(c.price)} par jour${c.active ? "" : ", masquée"}</p></div>
+      <div><h3>${esc(c.name)}</h3><p>${esc(c.info)}${c.active ? "" : `${c.info ? ", " : ""}masqué`}</p></div>
       <div class="acts"><button class="lien" data-edit="${esc(c.id)}">Modifier</button><button class="lien" data-del="${esc(c.id)}">Supprimer</button></div></article>`).join("")
-      : "<p>Aucune voiture. Ajoutez la première avec le formulaire.</p>";
+      : "<p>Aucun véhicule. Ajoutez le premier avec le formulaire.</p>";
   }
   // Réduit la photo avant l'envoi (les photos de téléphone pèsent plusieurs Mo).
   async function shrink(file) {
@@ -189,65 +177,69 @@
 
   function carForm(car) {
     editing = car; photo = null; $("c-form").reset(); $("c-err").textContent = ""; preview(car?.image_url);
-    $("c-titre").textContent = car ? "Modifier la voiture" : "Ajouter une voiture";
-    $("c-save").textContent = car ? "Enregistrer" : "Ajouter la voiture";
+    $("c-titre").textContent = car ? "Modifier le véhicule" : "Ajouter un véhicule";
+    $("c-save").textContent = car ? "Enregistrer" : "Ajouter le véhicule";
     $("c-cancel").hidden = !car;
-    if (car) { $("c-name").value = car.name; $("c-price").value = car.price; $("c-info").value = car.info || ""; $("c-active").checked = car.active; }
+    if (car) { $("c-name").value = car.name; $("c-info").value = car.info || ""; $("c-active").checked = car.active; }
   }
   $("c-cancel").onclick = () => carForm(null);
   $("c-form").onsubmit = errIn("c-err", async () => {
-    const name = $("c-name").value.trim(), price = Number($("c-price").value);
-    if (!photo && !editing) throw new Error("Ajoutez une image de la voiture.");
-    if (!name) throw new Error("Écrivez le nom de la voiture.");
-    if (!(price > 0)) throw new Error("Écrivez un prix par jour supérieur à 0.");
+    const name = $("c-name").value.trim();
+    if (!photo && !editing) throw new Error("Ajoutez une image du véhicule.");
+    if (!name) throw new Error("Écrivez le nom du véhicule.");
     const was = editing;
-    await store.saveCar({ ...(editing || {}), name, price, info: $("c-info").value.trim(), active: $("c-active").checked }, photo);
+    await store.saveCar({ ...(editing || {}), name, info: $("c-info").value.trim(), active: $("c-active").checked }, photo);
     carForm(null); await reloadCars();
-    toast(was ? "Voiture modifiée." : "Voiture ajoutée au site.");
+    toast(was ? "Véhicule modifié." : "Véhicule ajouté au site.");
   });
   $("c-list").onclick = async e => {
     const b = e.target.closest("button"); if (!b) return;
     const car = cars.find(c => c.id === (b.dataset.edit || b.dataset.del));
     if (b.dataset.edit) { carForm(car); $("c-form").scrollIntoView({ block: "nearest" }); $("c-name").focus({ preventScroll: true }); }
-    else if (sure(b)) try { await store.deleteCar(car); if (editing?.id === car.id) carForm(null); await reloadCars(); toast("Voiture supprimée."); } catch (x) { toast(message(x)); }
+    else if (sure(b)) try { await store.deleteCar(car); if (editing?.id === car.id) carForm(null); await reloadCars(); toast("Véhicule supprimé."); } catch (x) { toast(message(x)); }
   };
 
-  // -- Réservations
-  const ETAT = { pending: "En attente", confirmed: "Confirmée", refused: "Refusée" };
-  const reply = (r, ok) => wa(r.client_phone, ok
-    ? `Bonjour ${r.client_name}, votre réservation est confirmée.\n\nVoiture : *${r.car_name}*\nDépart : ${fr(r.start_date)}\nRetour : ${fr(r.end_date)}\nTotal : *${money(r.total)}* (${jours(r.days)})\n\nLikaa Voyages`
-    : `Bonjour ${r.client_name}, la voiture ${r.car_name} n'est malheureusement pas disponible du ${fr(r.start_date)} au ${fr(r.end_date)}. Souhaitez-vous d'autres dates ou une autre voiture ?\n\nLikaa Voyages`);
-  async function reloadResas() {
-    [resas, busy] = await Promise.all([store.reservations(), store.busy()]);
-    renderSite();
-    $("n-att").textContent = resas.filter(r => r.status === "pending").length || "";
-    $("r-list").innerHTML = resas.length ? resas.map(r => `<article class="ligne resa">
-      <div><span class="etat ${esc(r.status)}">${ETAT[r.status] || ""}</span><h3>${esc(r.car_name)}</h3><p>Du ${esc(fr(r.start_date))} au ${esc(fr(r.end_date))}<br><b>${money(r.total)}</b> pour ${jours(Number(r.days))}</p></div>
-      <div><p><b>${esc(r.client_name)}</b><br>${esc(r.client_phone)}${r.place ? "<br>" + esc(r.place) : ""}</p></div>
-      <div class="acts">${r.status === "pending"
-        ? `<a class="btn" data-st="confirmed" data-id="${esc(r.id)}" href="${esc(reply(r, true))}" target="_blank" rel="noopener">Confirmer sur WhatsApp</a><a class="lien" style="display:flex;align-items:center" data-st="refused" data-id="${esc(r.id)}" href="${esc(reply(r, false))}" target="_blank" rel="noopener">Refuser</a>`
-        : `${r.status === "confirmed" ? `<button class="lien" data-st="refused" data-id="${esc(r.id)}">Annuler la réservation</button>` : ""}<button class="lien" data-del="${esc(r.id)}">Supprimer</button>`}</div></article>`).join("")
-      : "<p>Aucune réservation. Les demandes envoyées depuis le site apparaîtront ici.</p>";
+  // -- Tarifs
+  // Une erreur s'affiche dans l'onglet sans bloquer le reste de l'admin.
+  async function reloadTarifs() {
+    try { tariffs = await store.tariffs(); }
+    catch (x) { console.error("Tarifs non chargés", x); $("ta-list").innerHTML = `<p class="err">${esc(message(x))}</p>`; return; }
+    fillPlaces(); renderDevis();
+    $("ta-list").innerHTML = tariffs.length ? tariffs.map(t => `<article class="ligne tarif">
+      <div><h3>${esc(t.origin)} → ${esc(t.destination)}</h3><p>${esc(SERVICES[t.service])}, <b>${money(t.price)}</b> ${esc(UNITES[t.unit])}</p></div>
+      <div class="acts"><button class="lien" data-edit="${esc(t.id)}">Modifier</button><button class="lien" data-del="${esc(t.id)}">Supprimer</button></div></article>`).join("")
+      : "<p>Aucun tarif. Sans tarif, le site affiche « Sur devis ».</p>";
   }
-  $("r-list").onclick = async e => {
-    const b = e.target.closest("[data-st],[data-del]"); if (!b) return;
-    const r = resas.find(x => x.id === (b.dataset.id || b.dataset.del));
-    if (b.dataset.st === "confirmed" && isBusy({ id: r.car_id }, r.start_date, r.end_date)) {
-      e.preventDefault(); return toast("Cette voiture est déjà confirmée sur ces dates.");
-    }
-    try {
-      if (b.dataset.del) { if (!sure(b)) return; await store.deleteReservation(r.id); }
-      else await store.setStatus(r.id, b.dataset.st);
-      await reloadResas();
-    } catch (x) { toast(message(x)); }
+  function tarifForm(t) {
+    editingTarif = t; $("ta-form").reset(); $("ta-err").textContent = "";
+    $("ta-titre").textContent = t ? "Modifier le tarif" : "Ajouter un tarif";
+    $("ta-save").textContent = t ? "Enregistrer" : "Ajouter le tarif";
+    $("ta-cancel").hidden = !t;
+    if (t) { $("ta-service").value = t.service; $("ta-origine").value = t.origin; $("ta-dest").value = t.destination; $("ta-prix").value = t.price; $("ta-unite").value = t.unit; }
+  }
+  $("ta-cancel").onclick = () => tarifForm(null);
+  $("ta-form").onsubmit = errIn("ta-err", async () => {
+    const was = editingTarif, price = Number($("ta-prix").value);
+    const row = { service: $("ta-service").value, origin: $("ta-origine").value.trim(), destination: $("ta-dest").value.trim(), price, unit: $("ta-unite").value };
+    if (!row.origin) throw new Error("Écrivez le lieu de départ.");
+    if (!row.destination) throw new Error("Écrivez la destination.");
+    if (!(price > 0)) throw new Error("Écrivez un prix supérieur à 0.");
+    await store.saveTariff(was ? { ...row, id: was.id } : row);
+    tarifForm(null); await reloadTarifs();
+    toast(was ? "Tarif modifié." : "Tarif ajouté au site.");
+  });
+  $("ta-list").onclick = async e => {
+    const b = e.target.closest("button"); if (!b) return;
+    const t = tariffs.find(x => String(x.id) === (b.dataset.edit || b.dataset.del));
+    if (b.dataset.edit) { tarifForm(t); $("ta-form").scrollIntoView({ block: "nearest" }); $("ta-origine").focus({ preventScroll: true }); }
+    else if (sure(b)) try { await store.deleteTariff(t.id); if (editingTarif?.id === t.id) tarifForm(null); await reloadTarifs(); toast("Tarif supprimé."); } catch (x) { toast(message(x)); }
   };
-  $("refresh").onclick = () => reloadResas().then(() => toast("Liste à jour."), x => toast(message(x)));
 
   // -- Réglages
   $("s-form").onsubmit = errIn("s-err", async () => {
     const s = { phone: $("s-phone").value.trim(), email: $("s-mail").value.trim() };
     if (!intl(s.phone)) throw new Error("Numéro incorrect : 8 chiffres pour la Tunisie, sinon avec l'indicatif.");
-    await store.saveSettings(s); settings = s; renderContact(); toast("Réglages enregistrés.");
+    await store.saveSettings(s); settings = s; renderContact(); renderDevis(); toast("Réglages enregistrés.");
   });
 
   // ================= DÉMARRAGE =================
@@ -259,16 +251,19 @@
   }
   (async () => {
     $("an").textContent = new Date().getFullYear();
-    $("start").min = $("r-start").min = today();
-    $("start").value = plus(today(), 1); $("end").value = plus(today(), 4);
-    syncDates($("start"), $("end"));
+    $("d-date").min = today();
+    $("d-pers").innerHTML = nombres(30); $("d-jours").innerHTML = nombres(15);
+    fillPlaces(); renderDevis();
     try {
       store = await window.storeReady;
-      [cars, settings, busy] = await Promise.all([store.cars(), store.settings(), store.busy()]);
-      renderContact(); renderSite(); route(); addEventListener("hashchange", route);
+      // Chargés à part : sans tarifs, le site marche et affiche « Sur devis ».
+      store.tariffs().then(t => { tariffs = t; fillPlaces(); renderDevis(); }).catch(x => console.error("Tarifs non chargés", x));
+      [cars, settings] = await Promise.all([
+        store.cars().catch(x => { console.error("Véhicules non chargés", x); return []; }), store.settings()]);
+      renderContact(); renderSite(); renderDevis(); route(); addEventListener("hashchange", route);
     } catch (x) {
       console.error(x);
-      $("cars").innerHTML = "<p>Impossible de charger les voitures. Vérifiez votre connexion, puis rechargez la page.</p>";
+      toast("Impossible de charger le site. Vérifiez votre connexion, puis rechargez la page.");
     }
   })();
 }
